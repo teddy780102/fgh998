@@ -19,7 +19,7 @@ TG = "🦋 TG群: @tvshare23"
 DIRECTOR = "🦋 蝴蝶影视"
 PLAY_FROM = "蝴蝶专线"
 UA = ("Mozi"+"lla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
-SITE = ('ht'+'tps://www.xnxx.com')
+SITE = ('https://www.xnxx.com')
 RECT = 1.77
 TIMEOUT_MS = 0x1f40
 
