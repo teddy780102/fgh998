@@ -49,11 +49,33 @@ class Spider(BaseSpider):
         ("most-popular/month", "本月最热"),
         ("top-rated", "高分"),
         ("top-rated/today", "今日高分"),
+        ("top-rated/week", "本周高分"),
+        ("models", "👩 模特"),
+        ("categories/molodye", "年轻"),
+        ("categories/zrelye-mamashi", "熟女"),
+        ("categories/anal", "后庭"),
+        ("categories/minet", "口交"),
+        ("categories/lesbi", "女同"),
+        ("categories/domashnee", "居家自拍"),
+        ("categories/russkoe-porno", "俄罗斯"),
+        ("categories/gruppovuha", "群交"),
+        ("categories/blondinki", "金发"),
+        ("categories/bryunetki", "黑发"),
+        ("categories/bolshie-siski", "大胸"),
+        ("categories/krasivye-popki", "美臀"),
+        ("categories/stroynye", "苗条"),
+        ("categories/tatuirovki", "纹身"),
+        ("categories/v-spalne", "卧室"),
+        ("categories/na-divane", "沙发"),
+        ("categories/v-ofise", "办公室"),
+        ("categories/kasting", "试镜"),
+        ("categories/izmeny", "出轨"),
+        ("categories/erotika", "情色"),
+        ("categories/solo", "单人"),
+        ("categories/fullhd-1080p", "FullHD 1080p"),
         ("categories/4k-porno", "4K"),
-        ("categories/anal", "Anal"),
-        ("categories/blondinki", "Blondinki"),
-        ("categories/aziatki", "Aziatki"),
         ("categories/bdsm", "BDSM"),
+        ("categories/aziatki", "亚裔"),
         ("categories/casting", "Casting"),
     ]
 
@@ -178,6 +200,38 @@ class Spider(BaseSpider):
             })
         return items
 
+    def _parse_models(self, page_html):
+        items, seen = [], set()
+        text = page_html or ""
+        idx = text.find("custom_list_models_models_list_items")
+        if idx >= 0:
+            text = text[idx:]
+        for ch in text.split('<div class="item ')[1:]:
+            hm = re.search(r'href="([^"]*/models/([^"/?#]+)/)"', ch)
+            if not hm:
+                continue
+            slug = hm.group(2).strip()
+            url = self.host + "/models/" + quote(slug, safe="") + "/"
+            if not slug or url in seen or slug.isdigit():
+                continue
+            seen.add(url)
+            nm = re.search(r'<p\s+class="title">([\s\S]*?)</p>', ch)
+            if nm:
+                name = self._clean(nm.group(1))
+            else:
+                tm = re.search(r'title="([^"]+)"', ch)
+                name = html_lib.unescape(tm.group(1)).strip() if tm else slug.replace("-", " ")
+            pic_m = re.search(r'data-src="([^"]+)"', ch) or re.search(r'src="([^"]+)"', ch)
+            cnt_m = re.search(r'<span\s+class="quantity">[\s\S]{0,200}?<span\s+class="text">\s*(\d[\d\s]*)\s*</span>', ch)
+            cnt = re.sub(r"\s+", "", cnt_m.group(1)) if cnt_m else ""
+            items.append({
+                "vod_id": url,
+                "vod_name": name or slug,
+                "vod_pic": self._pic(pic_m.group(1) if pic_m else ""),
+                "vod_remarks": (cnt + " 部") if cnt else "模特",
+            })
+        return items
+
     def _page_url(self, tid, page):
         tid = str(tid or "latest-updates").strip("/")
         if page <= 1:
@@ -207,7 +261,11 @@ class Spider(BaseSpider):
 
     def categoryContent(self, tid, pg, filter=False, extend=None):
         page = self._pg(pg)
-        vids = self._parse_list(self._fetch_text(self._page_url(tid, page)))
+        html_text = self._fetch_text(self._page_url(tid, page))
+        if str(tid or "").strip("/") == "models":
+            vids = self._parse_models(html_text)
+        else:
+            vids = self._parse_list(html_text)
         return {
             "list": vids,
             "page": page,
@@ -225,10 +283,18 @@ class Spider(BaseSpider):
         if not page.startswith("http"):
             page = urljoin(self.host + "/", page.lstrip("/"))
         page_html = self._fetch_text(page)
-        title = page.rstrip("/").split("/")[-1].replace("-", " ").strip() or "视频"
-        t = re.search(r'property="og:title"\s+content="([^"]+)"', page_html or "")
-        if t:
-            title = self._clean(t.group(1)) or title
+        if "/models/" in page and "/videos/" not in page:
+            return self._model_detail(page, page_html)
+        title = ""
+        h1 = re.search(r"<h1[^>]*>([\s\S]*?)</h1>", page_html or "", re.I)
+        if h1:
+            title = self._clean(h1.group(1))
+        if not title:
+            t = re.search(r'property="og:title"\s+content="([^"]+)"', page_html or "")
+            if t:
+                title = self._clean(t.group(1))
+        if not title:
+            title = page.rstrip("/").split("/")[-1].replace("-", " ").strip() or "视频"
         pic_m = re.search(r'property="og:image"\s+content="([^"]+)"', page_html or "")
         desc_m = re.search(r'name="description"\s+content="([^"]+)"', page_html or "")
         return {"list": [{
@@ -243,14 +309,50 @@ class Spider(BaseSpider):
             "vod_play_url": "正片$" + page,
         }]}
 
+    def _model_detail(self, page, page_html):
+        name = ""
+        h1 = re.search(r"<h1[^>]*>([\s\S]*?)</h1>", page_html or "", re.I)
+        if h1:
+            name = self._clean(h1.group(1))
+        if not name:
+            name = page.rstrip("/").split("/")[-1].replace("-", " ").strip() or "模特"
+        pic = ""
+        am = re.search(r'https?://[^"\'\s]+/contents/models/\d+/[^"\'\s]+\.(?:jpg|jpeg|png|webp)', page_html or "", re.I)
+        if am:
+            pic = self._pic(am.group(0))
+        desc_m = re.search(r'name="description"\s+content="([^"]+)"', page_html or "")
+        eps = []
+        for it in self._parse_list(page_html):
+            vname = str(it.get("vod_name") or "视频").replace("$", "_").replace("#", "_")
+            if it.get("vod_id"):
+                eps.append(vname + "$" + str(it.get("vod_id")))
+        if not eps:
+            return {"list": [], "msg": "该模特暂时没有作品"}
+        return {"list": [{
+            "vod_id": page,
+            "vod_name": name,
+            "vod_pic": pic,
+            "vod_remarks": "%d 部作品" % len(eps),
+            "vod_actor": name,
+            "vod_content": self._clean(desc_m.group(1))[:300] if desc_m else name,
+            "vod_play_from": "sosalkino",
+            "vod_play_url": "#".join(eps),
+        }]}
+
     def searchContent(self, key, quick=False, pg="1"):
         key = str(key or "").strip()
         page = self._pg(pg)
         if not key:
             return {"list": [], "page": page, "pagecount": 1, "limit": 60, "total": 0}
-        url = "%s/search/%s/" % (self.host, quote(key, safe=""))
-        if page > 1:
-            url += "%d/" % page
+        q = quote(key, safe="")
+        if page <= 1:
+            url = "%s/search/?q=%s" % (self.host, q)
+        else:
+            # 旧写法 /search/{kw}/{page}/ 实测 404，翻页走站内 ajax 接口
+            url = ("%s/search/?q=%s&mode=async&function=get_block"
+                   "&block_id=list_videos_videos_list_search_result&q=%s"
+                   "&category_ids=&sort_by=&from_videos=%d&from_albums=%d"
+                   % (self.host, q, q, page, page))
         vids = self._parse_list(self._fetch_text(url))
         return {
             "list": vids,
@@ -261,36 +363,43 @@ class Spider(BaseSpider):
         }
 
     def _extract_media(self, page_html):
-        """详情页 get_file 档位：排除 preview、按 video_id 过滤本视频、选最高清。
-        实测关键：地址必须带 .mp4/ 尾斜杠，无斜杠的 download 版返回 403，
-        带斜杠版 Range 请求 206 video/mp4。"""
+        """详情页取播放直链。
+        1) 免费视频：flashvars 按 video_url(1080p)->video_alt_url(720p)->video_alt_url2(360p) 取；
+        2) 兜底扫页面 get_file，排除 preview / download=true（download 版实测 403）；
+        3) 会员限定视频：退回页面上的预览片段。
+        """
         text = (page_html or "").replace("\\/", "/").replace("&amp;", "&")
+        for key in ("video_url", "video_alt_url", "video_alt_url2"):
+            m = re.search(r"\b%s\s*:\s*'([^']+)'" % key, text)
+            if not m:
+                continue
+            url = urljoin(self.host + "/", html_lib.unescape(m.group(1)))
+            low = url.lower()
+            if "preview" in low or "download=true" in low:
+                continue
+            return url
         vid_m = re.search(r'name="video_id"\s+value="(\d+)"', text)
         vid = vid_m.group(1) if vid_m else ""
         cands = []
         for raw in re.findall(r'["\']([^"\']*get_file/[^"\']+\.mp4[^"\']*)["\']', text, re.I):
             url = urljoin(self.host + "/", html_lib.unescape(raw))
             low = url.lower()
-            if "preview" in low:
+            if "preview" in low or "download=true" in low:
                 continue
             if vid and ("/%s/" % vid not in url and "/%s_" % vid not in url):
-                continue  # 相关推荐里别的视频的 get_file
+                continue
             q_m = re.search(r"_(\d+)p\.mp4", low)
             quality = int(q_m.group(1)) if q_m else 0
-            # 带尾斜杠的才是可播流地址，排在前面
             slash = 1 if url.split("?")[0].endswith("/") else 0
             if url not in [c[2] for c in cands]:
                 cands.append((slash, quality, url))
-        if not cands:
-            # 兜底：裸 mp4/m3u8
-            for raw in re.findall(r'["\'](https?://[^"\']+\.(?:mp4|m3u8)[^"\']*)["\']', text, re.I):
-                if "preview" not in raw.lower():
-                    cands.append((0, 0, raw))
-                    break
-        if not cands:
-            return ""
-        cands.sort(key=lambda c: (-c[0], -c[1]))
-        return cands[0][2]
+        if cands:
+            cands.sort(key=lambda c: (-c[0], -c[1]))
+            return cands[0][2]
+        pm = re.search(r'<video[^>]*class="[^"]*video_preview[^"]*"[^>]*src="([^"]+)"', text, re.I)
+        if pm:
+            return urljoin(self.host + "/", html_lib.unescape(pm.group(1)))
+        return ""
 
     def playerContent(self, flag, id, vipFlags=None):
         page = str(id or "").strip()
