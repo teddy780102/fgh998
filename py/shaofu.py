@@ -1,16 +1,19 @@
 #!/usr/bin/python
 # -*- coding: utf-8 -*-
-# TVBox / 忘川 Python 源：少妇喝多了（MacCMS 站，模板 huimao1）
+# TVBox / 忘川 Python 源：少妇喝多了（MacCMS，速度优化版：预热+页面缓存）
 # 播放写法：iPhone Safari UA + 主站 Referer、parse=0 直连 m3u8、
 # 集数 id 存播放页 URL，播放时重新提取 player_data 并按 encrypt 解码。
 # 注意：根路径是伪装落地页，内容页直达；分类从页面导航动态解析，
 # 只保留本站 /vodtype/{id}.html，自动过滤导航里的外跳广告。
 # 域名会轮换时，用 extend 传 {"host": "https://新域名"} 覆盖。
 import base64
+import gzip
 import html as html_lib
 import json
 import re
 import sys
+import threading
+import time
 from urllib.parse import quote, unquote, urljoin
 
 sys.path.append("..")
@@ -42,7 +45,7 @@ class Spider(BaseSpider):
     UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
           "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 "
           "Mobile/15E148 Safari/604.1")
-    TIMEOUT = 30
+    TIMEOUT = 8
     # 首页列表取这个分类页（根路径是伪装页，没有内容）
     HOME_TID = "55"
     # 导航解析失败时的兜底分类 (id, 名称)，实测本站 32 个分类
@@ -82,7 +85,18 @@ class Spider(BaseSpider):
         mode = str(config.get("img_proxy") or "").strip().lower()
         if mode in ("direct", "proxy"):
             self.img_proxy = mode
+        # 后台预热首页进缓存，不阻塞 init
+        try:
+            threading.Thread(target=self._prewarm, daemon=True).start()
+        except Exception:
+            pass
         return None
+
+    def _prewarm(self):
+        try:
+            self._fetch_text(self._list_url(self.HOME_TID, 1))
+        except Exception:
+            pass
 
     def getDependence(self):
         return []
@@ -101,15 +115,51 @@ class Spider(BaseSpider):
         return {"User-Agent": self.UA, "Referer": referer or (self.host + "/")}
 
     def _fetch_text(self, url):
+        # 页面缓存 120 秒（播放页不缓存，保证直链新鲜）；同页并发只请求一次
+        lock = getattr(self, "_fetch_lock", None)
+        if lock is None:
+            lock = self._fetch_lock = threading.Lock()
+        with lock:
+            return self._fetch_text_locked(url)
+
+    def _fetch_text_locked(self, url):
+        cache = getattr(self, "_page_cache", None)
+        if cache is None:
+            cache = self._page_cache = {}
+        use_cache = "/vodplay/" not in url
+        if use_cache:
+            ent = cache.get(url)
+            if ent and time.time() - ent[0] < 120:
+                return ent[1]
+        text = self._fetch_raw(url)
+        if use_cache and text and "<html" in text.lower():
+            if len(cache) >= 200:
+                cache.clear()
+            cache[url] = (time.time(), text)
+        return text
+
+    def _decode(self, raw):
+        if isinstance(raw, str):
+            raw = raw.encode("latin1", "ignore")
+        if raw[:2] == b"\x1f\x8b":
+            try:
+                raw = gzip.decompress(raw)
+            except Exception:
+                pass
+        return raw.decode("utf-8", "ignore")
+
+    def _fetch_raw(self, url):
         headers = self._headers()
         try:
             rsp = self.fetch(url, headers=headers, timeout=self.TIMEOUT)
-            text = getattr(rsp, "text", "") or ""
-            if text:
-                return text
             content = getattr(rsp, "content", b"") or b""
             if content:
-                return content.decode("utf-8", "ignore") if isinstance(content, bytes) else str(content)
+                text = self._decode(content)
+                if "<html" in text.lower():
+                    return text
+            text = getattr(rsp, "text", "") or ""
+            if text and "<html" in text.lower():
+                return text
         except Exception:
             pass
         try:
@@ -123,7 +173,7 @@ class Spider(BaseSpider):
             import urllib.request
             req = urllib.request.Request(url, headers=headers)
             with urllib.request.urlopen(req, timeout=self.TIMEOUT) as r:
-                return r.read().decode("utf-8", "ignore")
+                return self._decode(r.read())
         except Exception:
             return ""
 
